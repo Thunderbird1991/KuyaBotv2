@@ -1,5 +1,5 @@
 export const LOCAL_INPUT_LIMIT = 20_000;
-export const LOCAL_CHUNK_LIMIT = 1_800;
+export const LOCAL_CHUNK_LIMIT = 1_000;
 
 function sentenceParts(text) {
   if (typeof Intl !== "undefined" && Intl.Segmenter) {
