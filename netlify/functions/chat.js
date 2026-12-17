@@ -116,7 +116,7 @@ function checkRateLimit(ip) {
   if (lastDay.length >= CONFIG.MAX_REQUESTS_PER_DAY) {
     return {
       allowed: false,
-      reason: `Daily cloud limit reached (${CONFIG.MAX_REQUESTS_PER_DAY} requests). Private Humanizer mode is still available.`,
+      reason: `Daily cloud limit reached (${CONFIG.MAX_REQUESTS_PER_DAY} requests). Please try again after the limit resets.`,
       retryAfter: 3600,
     };
   }
@@ -137,7 +137,7 @@ function validatePayload(payload) {
   if (!Object.hasOwn(TOOL_STYLES, payload.tool)) return "Unknown writing tool.";
   if (typeof payload.text !== "string" || !payload.text.trim()) return "Text is required.";
   if (payload.text.length > CONFIG.MAX_INPUT_CHARS) {
-    return `Cloud mode accepts up to ${CONFIG.MAX_INPUT_CHARS} characters. You sent ${payload.text.length}. Use Private Humanizer mode for long text.`;
+    return `Cloud mode accepts up to ${CONFIG.MAX_INPUT_CHARS} characters. You sent ${payload.text.length}. Shorten the text and try again.`;
   }
 
   const styles = TOOL_STYLES[payload.tool];
@@ -219,7 +219,7 @@ export default async function handler(request, context) {
   if (available.length === 0) {
     const shortest = Math.min(...coolingDown.map(({ secondsLeft }) => secondsLeft));
     return json(
-      { error: { message: `Cloud mode is cooling down. Try again in about ${shortest} seconds or use Private Humanizer mode.` } },
+      { error: { message: `Cloud mode is cooling down. Try again in about ${shortest} seconds.` } },
       503,
     );
   }
@@ -277,14 +277,14 @@ export default async function handler(request, context) {
   }
 
   const failureMessages = {
-    rate: "Groq's free cloud limit is currently reached. Try again after it resets or use Private Humanizer mode.",
+    rate: "Groq's free cloud limit is currently reached. Try again after it resets.",
     auth: "Groq rejected the configured API key. Replace GROQ_API_KEY in Netlify, then redeploy.",
     request: "Groq rejected the model request. Check the chat Function log for the provider's message.",
-    empty: "The cloud model used its completion budget without producing final text. Try again or use Private Humanizer mode.",
-    timeout: "Groq took too long to respond. Try again or use Private Humanizer mode.",
+    empty: "The cloud model used its completion budget without producing final text. Please try again.",
+    timeout: "Groq took too long to respond. Please try again.",
     network: "The Netlify Function could not reach Groq. Try again shortly.",
-    provider: "Groq returned a temporary service error. Try again shortly or use Private Humanizer mode.",
-    unknown: "Cloud mode is temporarily unavailable. Try again shortly or use Private Humanizer mode.",
+    provider: "Groq returned a temporary service error. Please try again shortly.",
+    unknown: "Cloud mode is temporarily unavailable. Please try again shortly.",
   };
 
   return json(

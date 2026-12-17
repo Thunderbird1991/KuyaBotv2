@@ -1,11 +1,4 @@
 import { useEffect, useRef, useState } from "react";
-import {
-  cancelLocalHumanizer,
-  getLocalSupport,
-  humanizeLocally,
-  LOCAL_INPUT_LIMIT,
-  LOCAL_MODEL,
-} from "./lib/localHumanizer";
 
 const API_URL = import.meta.env.VITE_API_URL || "/api/chat";
 const CLOUD_INPUT_LIMIT = 1500;
@@ -21,7 +14,7 @@ const MODES = {
   humanizer: {
     label: "AI Humanizer",
     heroTitle: "Free AI Humanizer",
-    description: "Turn stiff drafts into natural writing, with an optional desktop-only private mode.",
+    description: "Turn stiff drafts into natural, clear writing while preserving the original meaning.",
     placeholder: "Paste text you want to make clearer and more natural…",
   },
   detector: {
@@ -189,34 +182,27 @@ export default function App() {
   const [input, setInput] = useState("");
   const [output, setOutput] = useState("");
   const [style, setStyle] = useState("Standard");
-  const [humanizerEngine, setHumanizerEngine] = useState("cloud");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [aiScore, setAiScore] = useState(null);
   const [corrections, setCorrections] = useState("");
   const [copied, setCopied] = useState("");
   const [processStatus, setProcessStatus] = useState(null);
-  const [offerLocal, setOfferLocal] = useState(false);
 
   const abortRef = useRef(null);
   const runIdRef = useRef(0);
   const config = MODES[mode];
-  const isLocalHumanizer = mode === "humanizer" && humanizerEngine === "local";
-  const inputLimit = isLocalHumanizer ? LOCAL_INPUT_LIMIT : CLOUD_INPUT_LIMIT;
+  const inputLimit = CLOUD_INPUT_LIMIT;
   const overLimit = input.length > inputLimit;
-  const localSupport = getLocalSupport();
-  const privateIsMobileBlocked = localSupport.code === "mobile";
 
   useEffect(() => {
     runIdRef.current += 1;
     abortRef.current?.abort();
-    cancelLocalHumanizer().catch(() => {});
     setOutput("");
     setError("");
     setAiScore(null);
     setCorrections("");
     setProcessStatus(null);
-    setOfferLocal(false);
     setLoading(false);
     setStyle(MODES[mode].styles?.[0] || "");
   }, [mode]);
@@ -224,7 +210,6 @@ export default function App() {
   useEffect(() => () => {
     runIdRef.current += 1;
     abortRef.current?.abort();
-    cancelLocalHumanizer().catch(() => {});
   }, []);
 
   function clearResults() {
@@ -233,7 +218,6 @@ export default function App() {
     setAiScore(null);
     setCorrections("");
     setProcessStatus(null);
-    setOfferLocal(false);
   }
 
   async function copyText(value, target) {
@@ -288,24 +272,13 @@ export default function App() {
     const text = input;
     if (!text.trim()) return;
 
-    if (text.length > inputLimit) {
-      setOfferLocal(mode === "humanizer" && humanizerEngine === "cloud" && localSupport.supported);
-      const longTextAdvice = mode === "humanizer"
-        ? localSupport.supported
-          ? "Switch to Desktop Private mode for long text."
-          : "Private mode is desktop-only, so shorten the text and try Cloud mode again."
-        : "Shorten the text and try again.";
-      setError(
-        isLocalHumanizer
-          ? `Private mode supports up to ${LOCAL_INPUT_LIMIT.toLocaleString()} characters per run.`
-          : `Cloud mode accepts up to ${CLOUD_INPUT_LIMIT.toLocaleString()} characters. ${longTextAdvice}`,
-      );
+    if (text.length > CLOUD_INPUT_LIMIT) {
+      setError(`Cloud mode accepts up to ${CLOUD_INPUT_LIMIT.toLocaleString()} characters. Shorten the text and try again.`);
       return;
     }
 
     const requestMode = mode;
     const requestStyle = style;
-    const requestEngine = humanizerEngine;
     const runId = runIdRef.current + 1;
     runIdRef.current = runId;
     abortRef.current?.abort();
@@ -317,59 +290,35 @@ export default function App() {
     setOutput("");
     setAiScore(null);
     setCorrections("");
-    setOfferLocal(false);
     setProcessStatus({
-      phase: requestMode === "humanizer" && requestEngine === "local" ? "preparing" : "cloud",
+      phase: "cloud",
       progress: 0,
-      label: requestMode === "humanizer" && requestEngine === "local"
-        ? "Preparing private processing…"
-        : "Sending a protected request to Groq…",
+      label: "Sending a protected request to Groq…",
     });
 
     try {
-      let result;
+      const response = await fetch(API_URL, {
+        method: "POST",
+        signal: controller.signal,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ tool: requestMode, style: requestStyle, text }),
+      });
 
-      if (requestMode === "humanizer" && requestEngine === "local") {
-        result = await humanizeLocally(text, {
-          signal: controller.signal,
-          onStatus: (status) => {
-            if (runIdRef.current === runId) setProcessStatus(status);
-          },
-        });
-      } else {
-        const response = await fetch(API_URL, {
-          method: "POST",
-          signal: controller.signal,
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ tool: requestMode, style: requestStyle, text }),
-        });
-
-        const data = await response.json().catch(() => ({}));
-        if (!response.ok) {
-          const apiError = new Error(data.error?.message || `Cloud request failed (${response.status}).`);
-          apiError.status = response.status;
-          throw apiError;
-        }
-
-        result = data.content?.map((block) => block.text || "").join("").trim();
-        if (!result) throw new Error("Kuyabot received an empty cloud response. Please try again.");
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        const apiError = new Error(data.error?.message || `Cloud request failed (${response.status}).`);
+        apiError.status = response.status;
+        throw apiError;
       }
+
+      const result = data.content?.map((block) => block.text || "").join("").trim();
+      if (!result) throw new Error("Kuyabot received an empty cloud response. Please try again.");
 
       if (runIdRef.current !== runId) return;
       applyResult(result, requestMode);
-      setProcessStatus(
-        requestMode === "humanizer" && requestEngine === "local"
-          ? { phase: "complete", progress: 1, label: "Processed privately on this device" }
-          : null,
-      );
+      setProcessStatus(null);
     } catch (caught) {
       if (runIdRef.current !== runId || caught.name === "AbortError") return;
-      const canUseLocal =
-        requestMode === "humanizer" &&
-        requestEngine === "cloud" &&
-        localSupport.supported &&
-        (caught.status === 429 || caught.status === 503);
-      setOfferLocal(canUseLocal);
       setError(caught.message || "Ay, something went wrong. Please try again, pre.");
       setProcessStatus(null);
     } finally {
@@ -378,26 +327,6 @@ export default function App() {
         abortRef.current = null;
       }
     }
-  }
-
-  async function stopLocalRun() {
-    runIdRef.current += 1;
-    abortRef.current?.abort();
-    await cancelLocalHumanizer().catch(() => {});
-    abortRef.current = null;
-    setLoading(false);
-    setProcessStatus({ phase: "stopped", progress: 0, label: "Private processing stopped" });
-  }
-
-  function switchToLocal() {
-    if (!localSupport.supported) {
-      setError(localSupport.reason);
-      return;
-    }
-    setHumanizerEngine("local");
-    setError("");
-    setOfferLocal(false);
-    setProcessStatus(null);
   }
 
   const outputLabel = mode === "detector" ? "Pattern analysis" : mode === "grammar" ? "Corrected text" : "Result";
@@ -419,14 +348,14 @@ export default function App() {
 
           <div className="topbar-badges">
             <span><i className="status-dot" /> Free</span>
-            <span className="private-badge">Desktop private</span>
+            <span className="cloud-badge">Protected cloud</span>
           </div>
         </div>
       </header>
 
       <main className="page-main">
         <section className="hero" aria-labelledby="page-title">
-          <span className="hero-kicker">No sign-up · Six writing tools · Cloud + desktop private AI</span>
+          <span className="hero-kicker">No sign-up · Six writing tools · Protected Groq Cloud</span>
           <h1 id="page-title">{config.heroTitle}</h1>
           <p>{config.description}</p>
         </section>
@@ -452,7 +381,7 @@ export default function App() {
 
             <div className="rail-privacy">
               <span className="privacy-icon">⌾</span>
-              <div><strong>Privacy choice</strong><p>Desktop Private mode keeps text on a compatible computer.</p></div>
+              <div><strong>Protected limits</strong><p>Cloud requests are capped to protect the free allowance.</p></div>
             </div>
           </aside>
 
@@ -460,20 +389,18 @@ export default function App() {
             <div className="workspace-heading">
               <div className="active-tool-title">
                 <span className="tool-icon active"><ToolIcon name={mode} /></span>
-                <div><strong>{config.label}</strong><small>{isLocalHumanizer ? "Private on-device processing" : "Protected cloud processing"}</small></div>
+                <div><strong>{config.label}</strong><small>Protected cloud processing</small></div>
               </div>
               <div className="workspace-tags">
                 {mode === "detector" && <span className="tag tag-warning">Heuristic estimate</span>}
-                <span className={`tag ${isLocalHumanizer ? "tag-private" : ""}`}>
-                  {isLocalHumanizer ? "No API used" : `Cloud · ${CLOUD_INPUT_LIMIT.toLocaleString()} max`}
-                </span>
+                <span className="tag">Cloud · {CLOUD_INPUT_LIMIT.toLocaleString()} max</span>
               </div>
             </div>
 
             <div className="editor-grid">
               <section className="editor-pane input-pane">
                 <div className="pane-toolbar">
-                  <div><span className="pane-label">Your text</span><small>{isLocalHumanizer ? "Long documents welcome" : "Cloud input"}</small></div>
+                  <div><span className="pane-label">Your text</span><small>Cloud input</small></div>
                   <div className="toolbar-actions">
                     <button type="button" onClick={pasteText} disabled={loading} title="Paste from clipboard">Paste</button>
                     <button type="button" className={copied === "input" ? "copied" : ""} onClick={() => copyText(input, "input")} disabled={!input} title="Copy input"><CopyIcon /> {copied === "input" ? "Copied" : "Copy"}</button>
@@ -494,10 +421,7 @@ export default function App() {
                 />
 
                 <div className="pane-footer">
-                  <WordCount text={input} limit={inputLimit} />
-                  {overLimit && mode === "humanizer" && humanizerEngine === "cloud" && (
-                    <button type="button" className="inline-switch" onClick={switchToLocal}>Use Private mode</button>
-                  )}
+                  <WordCount text={input} limit={CLOUD_INPUT_LIMIT} />
                 </div>
               </section>
 
@@ -531,46 +455,6 @@ export default function App() {
             </div>
 
             <div className="control-deck">
-              {mode === "humanizer" && (
-                <div className="engine-section">
-                  <div className="control-heading"><span>Processing mode</span><small>Choose where the rewrite happens</small></div>
-                  <div className="engine-options">
-                    <button
-                      type="button"
-                      className={`engine-card ${humanizerEngine === "cloud" ? "active" : ""}`}
-                      onClick={() => { setHumanizerEngine("cloud"); setError(""); setOfferLocal(false); setProcessStatus(null); }}
-                      disabled={loading}
-                      aria-pressed={humanizerEngine === "cloud"}
-                    >
-                      <span className="engine-card-icon">☁</span>
-                      <span><strong>Groq Cloud</strong><small>Fastest · best quality · 1,500 characters</small></span>
-                      <i />
-                    </button>
-                    {!privateIsMobileBlocked && (
-                      <button
-                        type="button"
-                        className={`engine-card ${humanizerEngine === "local" ? "active" : ""}`}
-                        onClick={switchToLocal}
-                        disabled={loading || !localSupport.supported}
-                        aria-pressed={humanizerEngine === "local"}
-                        title={!localSupport.supported ? localSupport.reason : "Process locally on a compatible desktop"}
-                      >
-                        <span className="engine-card-icon">◆</span>
-                        <span><strong>Desktop Private</strong><small>No API · WebGPU required · up to {LOCAL_INPUT_LIMIT.toLocaleString()}</small></span>
-                        <i />
-                      </button>
-                    )}
-                  </div>
-                  {humanizerEngine === "local" && (
-                    <div className="local-note">
-                      <strong>{LOCAL_MODEL.name}</strong> downloads once ({LOCAL_MODEL.downloadLabel}) and is cached by your browser. It needs {LOCAL_MODEL.memoryLabel}.
-                      {localSupport.warning && <span>{localSupport.warning}</span>}
-                    </div>
-                  )}
-                  {!localSupport.supported && <div className="unsupported-note">Private mode unavailable: {localSupport.reason}</div>}
-                </div>
-              )}
-
               {config.styles && (
                 <div className="style-section">
                   <div className="control-heading"><span>{mode === "translate" ? "Target language" : "Writing style"}</span><small>Fine-tune the result</small></div>
@@ -588,25 +472,20 @@ export default function App() {
                   {error && (
                     <div className="error-message" role="alert">
                       <span>!</span><p>{error}</p>
-                      {offerLocal && <button type="button" onClick={switchToLocal}>Switch to Private</button>}
                     </div>
                   )}
                 </div>
 
-                {loading && isLocalHumanizer && processStatus?.phase === "processing" ? (
-                  <button type="button" className="secondary-action" onClick={stopLocalRun}>Stop</button>
-                ) : (
-                  <button type="button" className="primary-action" onClick={handleProcess} disabled={loading || !input.trim() || overLimit}>
-                    {loading ? <><Spinner size={17} /> Processing…</> : <><ToolIcon name={mode} size={18} /> {ACTION_LABELS[mode]}</>}
-                  </button>
-                )}
+                <button type="button" className="primary-action" onClick={handleProcess} disabled={loading || !input.trim() || overLimit}>
+                  {loading ? <><Spinner size={17} /> Processing…</> : <><ToolIcon name={mode} size={18} /> {ACTION_LABELS[mode]}</>}
+                </button>
               </div>
             </div>
           </div>
         </section>
 
         <section className="trust-strip" aria-label="Kuyabot processing information">
-          <div><span>01</span><strong>Your choice</strong><p>Use capped cloud quality or desktop-only private Humanizer processing.</p></div>
+          <div><span>01</span><strong>Protected access</strong><p>Cloud requests use server-side limits to preserve the free allowance.</p></div>
           <div><span>02</span><strong>Meaning preserved</strong><p>Prompts prioritize names, facts, numbers, citations, and technical terms.</p></div>
           <div><span>03</span><strong>No account needed</strong><p>Open Kuyabot, paste your text, choose a mode, and start writing.</p></div>
         </section>
@@ -625,7 +504,7 @@ export default function App() {
       <footer className="site-footer">
         <div className="footer-inner">
           <div className="footer-brand"><KuyabotLogo size={34} /><div><strong>Kuyabot</strong><span>Created by Net Route</span></div></div>
-          <p>Desktop Private mode processes text locally on compatible WebGPU computers. Cloud mode sends submitted text to Groq for real-time processing. Kuyabot does not intentionally store submissions.</p>
+          <p>Submitted text is sent through the protected Netlify Function to Groq for real-time processing. Kuyabot does not intentionally store submissions.</p>
           <a href="https://www.youtube.com/@NetRoute" target="_blank" rel="noopener noreferrer">Net Route Academy ↗</a>
         </div>
       </footer>
