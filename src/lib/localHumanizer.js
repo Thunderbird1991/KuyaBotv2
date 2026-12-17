@@ -8,17 +8,17 @@ const PRIVATE_MODELS = {
     name: "Gemma 3 1B Private",
     memoryLabel: "about 711 MB GPU memory",
   },
-  lite: {
-    id: "SmolLM2-360M-Instruct-q4f32_1-MLC",
-    name: "SmolLM2 360M Private Lite",
-    memoryLabel: "about 580 MB GPU memory",
+  compatibility: {
+    id: "Qwen2.5-0.5B-Instruct-q4f32_1-MLC",
+    name: "Qwen 2.5 0.5B Compatibility",
+    memoryLabel: "about 1.1 GB GPU memory",
   },
 };
 
 export const LOCAL_MODEL = {
-  name: "Adaptive Private AI",
-  downloadLabel: "about 200–700 MB, depending on the device",
-  memoryLabel: "at least 1 GB of free device memory",
+  name: "Desktop Private AI",
+  downloadLabel: "about 350–700 MB, depending on GPU support",
+  memoryLabel: "at least 1.5 GB of free device memory",
 };
 
 const LOCAL_SYSTEM_PROMPT = `You are a careful writing editor. Rewrite the passage so it sounds natural and clear while preserving its exact meaning.
@@ -65,7 +65,7 @@ function readableLocalError(error) {
     return "This GPU cannot run the desktop private model. Refresh the page so Kuyabot can select Private Lite mode.";
   }
   if (/webgpu|gpu adapter|requestadapter|no adapter/i.test(message)) {
-    return "Kuyabot could not access a compatible WebGPU device. Enable browser graphics acceleration or use Groq Cloud mode.";
+    return "Kuyabot could not access a compatible WebGPU device. Enable browser graphics acceleration, restart Chrome or Edge, then check chrome://gpu or edge://gpu. Otherwise use Groq Cloud mode.";
   }
   if (/fetch|network|failed to load|wasm|cache/i.test(message)) {
     return `Private AI could not finish loading its model files. Check the connection and try again. Browser detail: ${message}`;
@@ -85,6 +85,14 @@ export function getLocalSupport() {
     };
   }
 
+  if (isMobileDevice()) {
+    return {
+      supported: false,
+      code: "mobile",
+      reason: "Private mode is desktop-only. Phones use Groq Cloud to avoid crashes and unreliable rewrites.",
+    };
+  }
+
   if (!("gpu" in navigator)) {
     return {
       supported: false,
@@ -92,27 +100,31 @@ export function getLocalSupport() {
     };
   }
 
-  const useLiteModel = isMobileDevice() || (navigator.deviceMemory && navigator.deviceMemory <= 4);
+  const lowMemory = navigator.deviceMemory && navigator.deviceMemory <= 4;
   return {
     supported: true,
-    warning: useLiteModel
-      ? "This device will use Private Lite mode. It needs less memory, but Cloud mode produces better writing."
+    warning: lowMemory
+      ? "This desktop reports limited memory. Close other tabs before loading Private mode."
       : "",
   };
 }
 
 async function chooseModel() {
-  const adapter = await navigator.gpu.requestAdapter({ powerPreference: "high-performance" });
-  if (!adapter) {
-    throw new Error("No compatible WebGPU adapter is available.");
+  if (isMobileDevice()) {
+    throw new Error("Private mode is desktop-only.");
   }
 
-  const useLiteModel =
-    isMobileDevice() ||
-    (navigator.deviceMemory && navigator.deviceMemory <= 4) ||
-    !adapter.features?.has("shader-f16");
+  let adapter = await navigator.gpu.requestAdapter({ powerPreference: "high-performance" });
+  if (!adapter) adapter = await navigator.gpu.requestAdapter();
+  if (!adapter) {
+    throw new Error(
+      "No compatible WebGPU adapter is available. Enable graphics acceleration, restart the browser, and check chrome://gpu or edge://gpu.",
+    );
+  }
 
-  return useLiteModel ? PRIVATE_MODELS.lite : PRIVATE_MODELS.desktop;
+  return adapter.features?.has("shader-f16")
+    ? PRIVATE_MODELS.desktop
+    : PRIVATE_MODELS.compatibility;
 }
 
 async function getEngine(onProgress) {

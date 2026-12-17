@@ -16,11 +16,12 @@ Kuyabot is a free writing toolkit built with React and Vite. Short cloud request
 
 ### Private Humanizer
 
-- Chooses a lower-memory model for each device: Gemma 3 1B on compatible desktops or SmolLM2 360M Private Lite on phones, low-memory devices, and GPUs without `shader-f16`.
+- Chooses a desktop model based on GPU support: Gemma 3 1B when `shader-f16` is available or Qwen 2.5 0.5B compatibility mode otherwise.
+- Is intentionally disabled on phones because mobile browsers can reload under model memory pressure and very small models produce unreliable rewrites.
 - Does not call Groq or the Netlify Function.
 - Accepts up to **20,000 characters** and processes paragraphs in smaller, low-memory sections.
-- Downloads approximately 200–700 MB on first use and caches the selected model in browser storage.
-- Requires HTTPS and WebGPU. Private Lite reduces crashes on phones, but Groq Cloud provides better writing quality.
+- Downloads approximately 350–700 MB on first use and caches the selected model in browser storage.
+- Requires HTTPS, WebGPU, browser graphics acceleration, and at least 1.5 GB of free device memory. Groq Cloud remains the recommended mode for quality and all mobile devices.
 
 Private mode is loaded only after the visitor selects it and starts a rewrite.
 
