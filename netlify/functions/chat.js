@@ -170,6 +170,9 @@ async function callGroq(apiKey, messages, maxTokens) {
         messages,
         temperature: CONFIG.TEMPERATURE,
         max_tokens: maxTokens,
+        ...(CONFIG.MODEL.includes("gpt-oss")
+          ? { reasoning_effort: "low", reasoning_format: "hidden" }
+          : {}),
       }),
     });
 
@@ -224,17 +227,25 @@ export default async function handler(request, context) {
   const { tool, style, text } = payload;
   const baseLimit = TOOL_TOKEN_LIMITS[tool] || CONFIG.MAX_OUTPUT_TOKENS;
   const maxTokens = tool === "humanizer"
-    ? Math.min(Math.ceil(text.length / 3) + 100, baseLimit)
+    ? Math.min(Math.max(Math.ceil(text.length / 2) + 400, 800), baseLimit)
     : baseLimit;
   const messages = buildMessages(tool, style, text);
+  let lastFailure = { kind: "unknown" };
 
   for (const { key, index } of available) {
     try {
       const { response, data } = await callGroq(key, messages, maxTokens);
 
       if (response.ok) {
-        const result = data.choices?.[0]?.message?.content?.trim();
-        if (!result) continue;
+        const choice = data.choices?.[0];
+        const result = choice?.message?.content?.trim();
+        if (!result) {
+          lastFailure = { kind: "empty" };
+          console.error(
+            `[Kuyabot] Groq key ${index} returned no final text (finish reason: ${choice?.finish_reason || "unknown"}).`,
+          );
+          continue;
+        }
 
         return json(
           { content: [{ type: "text", text: result }] },
@@ -246,17 +257,38 @@ export default async function handler(request, context) {
         );
       }
 
-      if (response.status === 429) markKeyCooldown(index, 60);
-      else if (response.status === 401 || response.status === 403) markKeyCooldown(index, 3600);
+      if (response.status === 429) {
+        markKeyCooldown(index, 60);
+        lastFailure = { kind: "rate" };
+      } else if (response.status === 401 || response.status === 403) {
+        markKeyCooldown(index, 3600);
+        lastFailure = { kind: "auth" };
+      } else if (response.status === 400 || response.status === 404) {
+        lastFailure = { kind: "request" };
+      } else {
+        lastFailure = { kind: "provider" };
+      }
 
       console.error(`[Kuyabot] Groq key ${index} returned ${response.status}: ${data.error?.message || "Unknown error"}`);
     } catch (error) {
+      lastFailure = { kind: error.name === "AbortError" ? "timeout" : "network" };
       console.error(`[Kuyabot] Groq key ${index} failed: ${error.message}`);
     }
   }
 
+  const failureMessages = {
+    rate: "Groq's free cloud limit is currently reached. Try again after it resets or use Private Humanizer mode.",
+    auth: "Groq rejected the configured API key. Replace GROQ_API_KEY in Netlify, then redeploy.",
+    request: "Groq rejected the model request. Check the chat Function log for the provider's message.",
+    empty: "The cloud model used its completion budget without producing final text. Try again or use Private Humanizer mode.",
+    timeout: "Groq took too long to respond. Try again or use Private Humanizer mode.",
+    network: "The Netlify Function could not reach Groq. Try again shortly.",
+    provider: "Groq returned a temporary service error. Try again shortly or use Private Humanizer mode.",
+    unknown: "Cloud mode is temporarily unavailable. Try again shortly or use Private Humanizer mode.",
+  };
+
   return json(
-    { error: { message: "Cloud mode is temporarily busy. Try again shortly or use Private Humanizer mode." } },
-    503,
+    { error: { message: failureMessages[lastFailure.kind] || failureMessages.unknown } },
+    lastFailure.kind === "rate" ? 429 : 503,
   );
 }
